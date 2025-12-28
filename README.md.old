@@ -1,0 +1,388 @@
+# 双色球彩票 OCR 识别系统 🎲
+
+[![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+
+使用 DeepSeek-VL2 视觉模型智能识别双色球彩票图片，自动提取开奖日期和号码信息。
+
+## ✨ 特性
+
+- 🤖 **AI 驱动**: 使用先进的 DeepSeek-VL2 视觉语言模型
+- 🎯 **高准确率**: 支持单式、复式、多注等多种投注类型
+- 🚀 **易于使用**: 提供 CLI 工具和 Web 界面两种使用方式
+- 📦 **现代化**: 符合现代 Python 最佳实践，使用 pyproject.toml 管理
+- 🔒 **类型安全**: 使用 Pydantic 进行数据验证
+- 🎨 **美观界面**: Streamlit Web 应用提供友好的用户体验
+
+## 📋 目录
+
+- [安装](#-安装)
+- [快速开始](#-快速开始)
+- [使用方法](#-使用方法)
+- [配置](#-配置)
+- [项目结构](#-项目结构)
+- [开发](#-开发)
+- [许可证](#-许可证)
+
+## 项目结构
+
+```
+lottery-ocr/
+├── src/
+│   └── lottery_ocr/          # 主包
+│       ├── __init__.py        # 包初始化
+│       ├── core.py            # 核心 OCR 功能
+│       ├── models.py          # 数据模型
+│       ├── config.py          # 配置管理
+│       ├── prompts.py         # 提示词模板
+│       ├── cli.py             # 命令行工具
+│       ├── app.py             # Streamlit Web 应用
+│       └── py.typed           # 类型标记文件
+├── tests/                     # 测试目录
+├── docs/                      # 文档目录
+├── img/                       # 测试图片
+├── pyproject.toml             # 项目配置（现代 Python 标准）
+├── .env.example               # 环境变量模板
+├── .gitignore                 # Git 忽略文件
+├── README.md                  # 项目文档
+└── CLAUDE.md                  # Claude Code 指导文档
+```
+
+## 双色球彩票规则说明
+
+### 基本规则
+- **红球**：从 01-33 中选择，每注至少 6 个（可以多选）
+- **蓝球**：从 01-16 中选择，每注至少 1 个（可以多选）
+
+### 投注类型
+
+#### 1. 单式投注
+- 红球：恰好 6 个号码
+- 蓝球：恰好 1 个号码
+- 示例：红球 [01, 05, 12, 18, 23, 29]，蓝球 [08]
+
+#### 2. 复式投注
+- 红球：6-20 个号码（胆拖或全复式）
+- 蓝球：1-16 个号码
+- 示例：
+  - 红球 [01, 05, 12, 18, 23, 29, 31]（7个红球），蓝球 [08, 12]（2个蓝球）
+  - 这代表了 7 个组合（7选6 × 2选1 = 7 × 2 = 14注）
+
+### 数据模型设计
+
+基于单式和复式的统一表示，采用以下 Pydantic 数据模型：
+
+```python
+from pydantic import BaseModel, Field, field_validator
+from typing import List
+from datetime import date
+
+class LotteryBet(BaseModel):
+    """单个投注组合"""
+    red_balls: List[int] = Field(..., description="红球号码列表，至少6个，范围1-33")
+    blue_balls: List[int] = Field(..., description="蓝球号码列表，至少1个，范围1-16")
+    
+    @field_validator('red_balls')
+    def validate_red_balls(cls, v):
+        if len(v) < 6:
+            raise ValueError('红球至少需要6个')
+        if not all(1 <= ball <= 33 for ball in v):
+            raise ValueError('红球号码必须在1-33之间')
+        if len(v) != len(set(v)):
+            raise ValueError('红球号码不能重复')
+        return sorted(v)  # 自动排序
+    
+    @field_validator('blue_balls')
+    def validate_blue_balls(cls, v):
+        if len(v) < 1:
+            raise ValueError('蓝球至少需要1个')
+        if not all(1 <= ball <= 16 for ball in v):
+            raise ValueError('蓝球号码必须在1-16之间')
+        if len(v) != len(set(v)):
+            raise ValueError('蓝球号码不能重复')
+        return sorted(v)  # 自动排序
+
+class LotteryTicket(BaseModel):
+    """彩票票据信息"""
+    draw_date: date = Field(..., description="开奖日期")
+    bets: List[LotteryBet] = Field(..., description="投注组合列表")
+    
+    @field_validator('bets')
+    def validate_bets(cls, v):
+        if len(v) < 1:
+            raise ValueError('至少需要一个投注组合')
+        return v
+```
+
+### 数据模型说明
+
+1. **LotteryBet（投注组合）**
+   - `red_balls`: 红球号码列表，可以是 6-20 个
+   - `blue_balls`: 蓝球号码列表，可以是 1-16 个
+   - 自动验证号码范围、数量和去重
+   - 自动排序号码
+
+2. **LotteryTicket（彩票票据）**
+   - `draw_date`: 开奖日期
+   - `bets`: 投注组合列表，一张彩票可以有多个投注组合
+
+### 数据示例
+
+**单式投注示例：**
+```json
+{
+  "draw_date": "2024-12-22",
+  "bets": [
+    {
+      "red_balls": [1, 5, 12, 18, 23, 29],
+      "blue_balls": [8]
+    }
+  ]
+}
+```
+
+**复式投注示例：**
+```json
+{
+  "draw_date": "2024-12-22",
+  "bets": [
+    {
+      "red_balls": [1, 5, 12, 18, 23, 29, 31],
+      "blue_balls": [8, 12]
+    }
+  ]
+}
+```
+
+**多注投注示例：**
+```json
+{
+  "draw_date": "2024-12-22",
+  "bets": [
+    {
+      "red_balls": [1, 5, 12, 18, 23, 29],
+      "blue_balls": [8]
+    },
+    {
+      "red_balls": [2, 7, 15, 21, 28, 33],
+      "blue_balls": [16]
+    }
+  ]
+}
+```
+
+
+
+
+
+
+
+
+## API 核心模块说明
+
+### `lottery_ocr.py` 模块
+
+#### 主要类
+
+**`OCRConfig`** - API 配置类
+```python
+config = OCRConfig(
+    api_key="your-api-key",
+    api_url="https://api.siliconflow.cn/v1/chat/completions"
+)
+```
+
+**`LotteryOCR`** - 彩票识别器
+```python
+from lottery_ocr import LotteryOCR, OCRConfig
+
+config = OCRConfig(api_key="your-api-key")
+ocr = LotteryOCR(config)
+
+# 识别彩票
+ticket = ocr.recognize("path/to/image.jpg", verbose=True)
+```
+
+#### 便捷函数
+
+**`recognize_lottery()`** - 一键识别
+```python
+from lottery_ocr import recognize_lottery
+
+ticket = recognize_lottery(
+    image_source="path/to/image.jpg",  # 或字节数据
+    api_key="your-api-key",
+    verbose=False  # 是否显示详细日志
+)
+```
+
+#### 数据模型
+
+**`LotteryBet`** - 单个投注组合
+- `red_balls: List[int]` - 红球列表（6-20个，范围1-33）
+- `blue_balls: List[int]` - 蓝球列表（1-16个，范围1-16）
+
+**`LotteryTicket`** - 彩票票据
+- `draw_date: date` - 开奖日期
+- `bets: List[LotteryBet]` - 投注组合列表
+
+## 快速开始
+
+### 1. 安装依赖
+```bash
+pip install -r requirements.txt
+```
+
+### 2. 配置 API Key
+
+编辑 `config.py`，设置你的 API Key：
+```python
+API_KEY = "your-api-key-here"
+```
+
+### 3. 使用方式
+
+#### 方式一：命令行工具
+```bash
+python ocr_lottery.py
+```
+
+输出示例：
+```
+============================================================
+双色球彩票 OCR 识别程序
+============================================================
+
+【识别图片】img/9d33c6e3a812da93b.jpg
+
+开始识别...
+【步骤 1】编码图片...
+✓ 图片编码成功，大小: 294960 字符
+
+【步骤 2】调用 API...
+✓ API 调用成功
+
+【步骤 3】解析数据...
+✓ 数据验证通过
+
+============================================================
+【识别结果】
+============================================================
+开奖日期: 2024-12-22
+投注数量: 1 注
+
+第 1 注:
+  红球 (6个): [5, 12, 18, 23, 29, 31]
+  蓝球 (1个): [8]
+  类型: 单式
+```
+
+#### 方式二：Streamlit Web 应用
+```bash
+streamlit run app.py
+```
+
+然后在浏览器中访问 `http://localhost:8501`，上传彩票图片即可识别。
+
+#### 方式三：作为模块使用
+
+```python
+from lottery_ocr import recognize_lottery
+from config import API_KEY
+
+# 从文件路径识别
+ticket = recognize_lottery(
+    image_source="img/9d33c6e3a812da93b.jpg",
+    api_key=API_KEY,
+    verbose=True
+)
+
+# 从字节数据识别
+with open("img/9d33c6e3a812da93b.jpg", "rb") as f:
+    image_bytes = f.read()
+    
+ticket = recognize_lottery(
+    image_source=image_bytes,
+    api_key=API_KEY
+)
+
+# 访问结果
+print(f"开奖日期: {ticket.draw_date}")
+for bet in ticket.bets:
+    print(f"红球: {bet.red_balls}")
+    print(f"蓝球: {bet.blue_balls}")
+```
+
+## 技术细节
+
+### 使用的 API
+- **模型**: DeepSeek-VL2
+- **服务商**: 硅基智能 (SiliconFlow)
+- **类型**: 多模态视觉模型
+- **API 文档**: https://docs.siliconflow.cn/cn/userguide/capabilities/multimodal-vision
+
+### 依赖库
+- `requests` - HTTP 请求
+- `pydantic` - 数据验证
+- `streamlit` - Web 界面
+- `Pillow` - 图片处理
+
+### 实现流程
+1. 图片 Base64 编码
+2. 调用 DeepSeek-VL2 API
+3. 提取 JSON 响应
+4. Pydantic 数据验证
+5. 输出结构化结果
+
+### Token 优化
+- 精简 Prompt（减少约 70% 长度）
+- `max_tokens`: 1024（足够彩票识别）
+- `temperature`: 0.1（确保输出稳定性）
+
+## 注意事项
+
+1. **API Key 安全**: 不要将 API Key 提交到公共仓库，使用环境变量或配置文件
+2. **图片质量**: 确保彩票图片清晰，光线充足，避免模糊或反光
+3. **Token 限制**: DeepSeek-VL2 的 `max_seq_len` 为 4096，已优化 prompt 和 max_tokens
+4. **错误处理**: 代码包含完整的异常处理（网络、解析、验证）
+
+## 常见问题
+
+### Q: 识别结果不准确怎么办？
+A: 
+- 确保图片清晰，光线充足
+- 检查是否有遮挡或反光
+- 可以调整图片大小或对比度
+
+### Q: API 调用超时？
+A: 
+- 检查网络连接
+- 减小图片大小
+- 增加 `timeout` 参数（默认 30 秒）
+
+### Q: 如何批量处理多张图片？
+A: 
+```python
+from lottery_ocr import recognize_lottery
+from config import API_KEY
+import os
+
+image_dir = "img"
+for filename in os.listdir(image_dir):
+    if filename.endswith(('.jpg', '.png')):
+        filepath = os.path.join(image_dir, filename)
+        try:
+            ticket = recognize_lottery(filepath, API_KEY)
+            print(f"{filename}: {ticket.model_dump_json()}")
+        except Exception as e:
+            print(f"{filename}: 识别失败 - {e}")
+```
+
+## 扩展功能
+
+- [ ] 支持批量处理多张彩票图片
+- [ ] 添加 OCR 结果可信度评估
+- [ ] 支持更多彩票类型（大乐透、福彩3D等）
+- [ ] 图片预处理（去噪、增强对比度）
+- [ ] 结果导出为 CSV 或 Excel 文件
